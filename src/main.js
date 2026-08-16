@@ -13,3 +13,6 @@ import '@fortawesome/fontawesome-free/css/all.min.css';
 const app = createApp(App);
 app.use(createPinia());
 app.mount('#app');
+
+// 请求持久化存储,防止浏览器在存储压力下清掉 PWA 预缓存(清掉后只能全走网络,打开极慢)。
+navigator.storage?.persist?.();
