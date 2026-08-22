@@ -7,6 +7,7 @@
 // 元素可随预览模式切换在 canvas↔video 间替换,故用 watch(mediaElRef) 而非 onMounted 绑定。
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { CONFIG } from '../config/index';
+import { saveFileMeta } from '../services/fileMeta';
 import { clearMemBitmapCache, loadCardMetadata, renderThumbnail } from '../services/thumbnail';
 
 // 模块级单例
@@ -48,8 +49,11 @@ function handleIntersect(entries) {
       continue;
     }
     if (entry.isIntersecting) {
-      // 已 loaded 不再重复入队(FLIP scale/位移会触发 IO 重新 enter,避免缩略图重载闪)
-      if (!t.loading.value && !t.loaded.value) {
+      // 已 loaded 不再重复入队(FLIP scale/位移会触发 IO 重新 enter,避免缩略图重载闪)。
+      // ⚠️ 判据须含 metaDone:hover 预览视频挂载即设 src,preload 解码首帧后 loadeddata 很早触发 loaded=true,
+      //    初始视口外的卡片滚到感应区时早已 loaded —— 若只看 loaded 将永不入队,md5/爱心/备注永远不加载。
+      //    loadCardMetadata/renderThumbnail 幂等,重复入队无副作用。
+      if (!t.loading.value && !(t.loaded.value && t.metaDone.value)) {
         t.loading.value = true;
         queue.waiting.push({ el, file: t.file, targetSize: t.targetSize, loaded: t.loaded, loading: t.loading, isVideo: t.isVideo, metaDone: t.metaDone });
         schedule();
@@ -101,6 +105,11 @@ async function schedule() {
     task.metaDone.value = true; // 元数据(md5/时长/爱心/备注)就绪;loaded 由 onDrawn(非视频)/loadeddata(视频)另驱动
     if (task.isVideo) {
       // 预览视频:只载元数据(爱心/时长),不渲染静态帧;loaded 由视频首帧(loadeddata)驱动。
+      // duration 兜底:hover 视频挂载即设 src,loadedmetadata 常早于 md5 就绪(PhotoCard 的 saveFileMeta
+      // 空 md5 早退),此处 md5 已有,从元素补写一次(幂等,仅缺失时)。
+      const v = task.el;
+      if (v.tagName === 'VIDEO' && task.file._meta?.duration == null && Number.isFinite(v.duration) && v.duration > 0)
+        saveFileMeta(task.file, { duration: v.duration, width: v.videoWidth, height: v.videoHeight });
       task.loading.value = false;
       observer.unobserve(task.el);
     }
